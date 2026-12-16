@@ -23,3 +23,4 @@ Ordenadas por tamaño del recorte. Estimado: -6.600 líneas (~700 de código, ~5
 - [ ] `pyyaml` se usa pero no está en `requirements.txt`.
 - [ ] `inventario.py:69`: el `:format` muestra el texto literal `{self.símboloMoneda}`.
 - [ ] `paginaConfig.py:21`: al `ui.notify` le falta la `f` del f-string.
+- [ ] mejorar que instalar submodulos

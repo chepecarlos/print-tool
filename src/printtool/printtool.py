@@ -22,8 +22,10 @@ from printtool.MiLibrerias import (
 from printtool.extrasGui import seleccionarFolderThinter
 from printtool.paginaConfig import registraPaginaConfig
 from printtool.paginaPurga import registraPaginaPurga
+from printtool.paginaAyuda import registraPaginaAyuda
 from printtool.paginaActualizar import cargarPaginaActualizar
 from printtool.paginaPrecio import cargarPaginaPrecio
+from printtool.paginaFabricacion import cargarPaginaFabricacion, filasFabricacion
 from printtool.tema import aplicarTema
 
 
@@ -40,6 +42,46 @@ def formatearHoras(horas: float) -> str:
 def formatearGramos(gramos: float) -> str:
     """Formatea gramos como 'X.XX g', o 'X.XX kg' desde 1000 g."""
     return f"{gramos / 1000:.2f} kg" if gramos >= 1000 else f"{gramos:.2f} g"
+
+
+# etiquetas del nombre de archivo que ya salen en otras columnas: piezas, copias, gramos, boquilla,
+# capa, material, impresora y tiempo (ej. Link_Cabeza_0.4n_0.2mm_2pc_PLA_MK4SMMU3_8h41m)
+_ETIQUETA_GCODE = re.compile(
+    r"\d+(pc|cc|g)|\d+(\.\d+)?(n|mm)|(\d+d)?(\d+h)?(\d+m)?(\d+s)?"
+    r"|((PLA|PETG|ABS|ASA|TPU|PC|PA|PVA|HIPS|FLEX|NYLON|CPE|PP)[;,+]?)+"
+    r"|(MK\d\w*|MINI\w*|XL\w*|COREONE\w*)"  # mayúsculas como las escribe PrusaSlicer, así "mini" no se borra
+)
+
+
+def tiempoDesdeNombre(nombre: str) -> float:
+    """Horas de la etiqueta de tiempo del nombre ('Link_0.2mm_8h41m' -> 8.68); 0 si no hay.
+
+    Busca por partes separadas por _ o -, así el '2m' de '0.2mm' no cuenta como minutos.
+    """
+    for parte in re.split(r"[_\-\s]+", nombre):
+        t = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:\d+s)?", parte)
+        if t and (t.group(1) or t.group(2)):
+            return int(t.group(1) or 0) + int(t.group(2) or 0) / 60
+    return 0.0
+
+
+def nombreLegible(nombre: str) -> str:
+    """'Link_Cabeza_2pc_PLA_8h41m' -> 'Link Cabeza': separa por _ o - y quita las etiquetas técnicas."""
+    partes = [p for p in re.split(r"[_\-\s]+", nombre) if p and not _ETIQUETA_GCODE.fullmatch(p)]
+    # ponytail: si todo era etiqueta (ej. '10mm_0.4n_...'), mejor el nombre crudo que nada
+    return " ".join(partes) or nombre.replace("_", " ").replace("-", " ")
+
+
+# celda de tabla con muestras de color; filas con "colores": [{"color": "#hex", "gramos": "12.00 g"}]
+SLOT_COLORES = r"""
+<q-td :props="props">
+    <span v-for="c in props.value" :key="c.color" role="img" :aria-label="c.color + ' ' + c.gramos"
+          class="inline-block w-4 h-4 rounded mr-1 border border-muestra align-middle"
+          :style="{background: c.color}">
+        <q-tooltip>{{ c.color }} · {{ c.gramos }}</q-tooltip>
+    </span>
+</q-td>
+"""
 
 
 class printtool:
@@ -142,6 +184,12 @@ class printtool:
     inventario: int = 0
     "Cantidad de productos en inventario"
 
+    archivosGcode: list[dataGcode] = []
+    "Archivos G-code leídos en el último cálculo, para pestaña Fabricación"
+
+    tablaFabricacion = None
+    "Tabla de archivos a imprimir, para pestaña Fabricación"
+
     tablaDataGcode = None
     "Tabla de datos de los archivos G-code (material, tiempo, tipo, color), para pestaña Modelo"
 
@@ -151,6 +199,8 @@ class printtool:
     "tab para costos"
     tabPrecio: ui.tab = None
     "tab para precios"
+    tabFabricacion: ui.tab = None
+    "tab para fabricación"
     tabData: ui.tab = None
     "tab para datos"
 
@@ -538,21 +588,10 @@ class printtool:
                 self.tablaDataGcode = ui.table(
                     columns=infoArchivo,
                     rows=[],
-                    row_key="nombre",
+                    row_key="archivo",
                     pagination=5,
                 ).classes("w-full")
-                self.tablaDataGcode.add_slot(
-                    "body-cell-colores",
-                    r"""
-                    <q-td :props="props">
-                        <span v-for="c in props.value" :key="c.color" role="img" :aria-label="c.color + ' ' + c.gramos"
-                              class="inline-block w-4 h-4 rounded mr-1 border border-muestra align-middle"
-                              :style="{background: c.color}">
-                            <q-tooltip>{{ c.color }} · {{ c.gramos }}</q-tooltip>
-                        </span>
-                    </q-td>
-                    """,
-                )
+                self.tablaDataGcode.add_slot("body-cell-colores", SLOT_COLORES)
 
                 infoCostos = [
                     {
@@ -796,6 +835,7 @@ class printtool:
         self.totalGramos = 0
         self.totalHoras = 0
         self.coloresTotales = {}
+        self.archivosGcode = []
 
         dataArchivo: list[dict] = []
 
@@ -818,6 +858,7 @@ class printtool:
                     ui.notify(f"No se pudo leer {archivo}; se omite del cálculo.", type="warning")
                     continue
 
+                self.archivosGcode.append(infoGcode)
                 tiempoPorUnidad = infoGcode.tiempo
                 materialPorUnidad = infoGcode.material
 
@@ -833,7 +874,7 @@ class printtool:
                 dataArchivo.append(
                     {
                         "copias": infoGcode.copias,
-                        "nombre": nombreArchivo,
+                        "nombre": nombreLegible(nombreArchivo),
                         "archivo": archivo,
                         "material": formatearGramos(materialPorUnidad),
                         "tiempo": formatearHoras(tiempoPorUnidad),
@@ -886,6 +927,7 @@ class printtool:
 
         self.tablaDataGcode.rows = dataArchivo
         self.tablaDataGcode.update()
+        self.tablaFabricacion.rows = filasFabricacion(self.archivosGcode)
         self.mostrarColores.refresh()
 
     def cargarDataGcode(self, nombre: str, archivo: str, tipoArchivo: str) -> dataGcode:
@@ -956,13 +998,7 @@ class printtool:
                 infoGcode.tiempo = hours + minutes / 60 + seconds / 3600
 
             if infoGcode.tiempo == 0:
-                # TODO: Buscar dias
-                buscarTiempo = re.search(r"(\d+)h", nombre)
-                if buscarTiempo:
-                    infoGcode.tiempo = float(buscarTiempo.group(1))
-                buscarTiempo = re.search(r"(\d+)m", nombre)
-                if buscarTiempo:
-                    infoGcode.tiempo += float(buscarTiempo.group(1)) / 60
+                infoGcode.tiempo = tiempoDesdeNombre(nombre)
 
             buscarPiezas = re.search(r"(\d+)pc", nombre)
 
@@ -1130,12 +1166,14 @@ class printtool:
         def paginaInicio():
 
             # las pestañas viven en la barra superior (agregarInterface las mueve ahí)
-            with ui.tabs().props("inline-label indicator-color=white outside-arrows mobile-arrows") as tabs:
+            with ui.tabs().props("indicator-color=white outside-arrows mobile-arrows") as tabs:
                 tabs.classes("text-white max-w-full")
-                self.tabInfo = ui.tab("Info", icon="home")
-                self.tabCosto = ui.tab("Costos", icon="view_in_ar")
-                self.tabPrecio = ui.tab("Precio", icon="paid")
-                self.tabData = ui.tab("Modelo", icon="assignment")
+                # solo íconos: sin prop label Quasar no deja espacio vacío junto al ícono; el nombre va en el tooltip
+                self.tabInfo = ui.tab("Inicio", icon="home").props(remove="label").tooltip("Inicio")
+                self.tabCosto = ui.tab("Costos", icon="view_in_ar").props(remove="label").tooltip("Costos")
+                self.tabPrecio = ui.tab("Precio", icon="paid").props(remove="label").tooltip("Precio")
+                self.tabFabricacion = ui.tab("Fabricación", icon="precision_manufacturing").props(remove="label").tooltip("Fabricación")
+                self.tabData = ui.tab("Información", icon="assignment").props(remove="label").tooltip("Información")
 
             with ui.tab_panels(tabs, value=self.tabInfo) as paneles:
                 paneles.classes("w-full")
@@ -1151,6 +1189,9 @@ class printtool:
                 with ui.tab_panel(self.tabPrecio):
                     with ui.row().classes("w-full justify-center items-center"):
                         self.cargarGuiPrecio()
+                with ui.tab_panel(self.tabFabricacion):
+                    with ui.row().classes("w-full justify-center items-center"):
+                        cargarPaginaFabricacion(self)
                 with ui.tab_panel(self.tabData):
                     with ui.row() as row:
                         row.classes("w-full justify-center items-center")
@@ -1229,6 +1270,11 @@ class printtool:
                                     estilo_menu
                                 ).style("text-align: center;")
 
+                            if current_page != "/ayuda":
+                                ui.menu_item("Ayuda", on_click=lambda: ui.navigate.to("/ayuda")).classes(
+                                    estilo_menu
+                                ).style("text-align: center;")
+
                             ui.separator()
                             ui.menu_item("Salir", on_click=app.shutdown).classes(f"{estilo_menu} text-rojo-texto").style(
                                 "text-align: center;"
@@ -1242,6 +1288,7 @@ class printtool:
 
         registraPaginaConfig(self, agregarInterface, interface)
         registraPaginaPurga(self, agregarInterface, interface)
+        registraPaginaAyuda(agregarInterface, interface)
 
     def iniciarGui(self) -> None:
         """Iniciar la interfaz gráfica de usuario."""
