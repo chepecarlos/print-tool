@@ -22,8 +22,9 @@ def listar(
     """📦  Busca proyectos recursivamente y muestra sus productos con id de Dolibarr (JSON)."""
 
     productos = []
-    for folder in printtool.buscarProyectos(str(ruta)):
+    for folder in printtool.buscarProyectos(str(ruta.resolve())):
         proyecto = printtool()
+        proyecto.soloLectura = True  # listar nunca escribe en los proyectos
         proyecto.folderProyecto = folder
         proyecto.iniciarSistema()
 

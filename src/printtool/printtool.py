@@ -160,6 +160,10 @@ class printtool:
     tipoProductos: list[str] = ["desconocido", "alcancía", "maceta", "figuras", "otro"]
 
     folderProyecto: str = None
+    soloLectura: bool = False
+    "Leer el proyecto sin escribir nada (CLI, CapaTaz, carpetas de solo lectura como el NAS)"
+    enInterfaz: bool = False
+    "Hay interfaz gráfica: los avisos van también a ui.notify"
     "Folder del proyecto"
 
     mostrarCostos: bool = False
@@ -256,7 +260,7 @@ class printtool:
 
         logger.debug(f"Buscando en: {self.archivoInfo}")
 
-        if not os.path.exists(self.archivoExtras):
+        if not os.path.exists(self.archivoExtras) and not self.soloLectura:
             data = dict()
             SalvarArchivo(self.archivoExtras, data)
             logger.info(f"Creando data base de {self.archivoExtras}")
@@ -265,7 +269,7 @@ class printtool:
         if self.infoBase is None:
             logger.error("Error falta información para calculo de costos")
             self.infoBase = dict()
-        self.infoCostos = ObtenerArchivo(self.archivoInfo, False)
+        self.infoCostos = ObtenerArchivo(self.archivoInfo, False) or dict()
         self.infoExtras = ObtenerArchivo(self.archivoExtras, False)
 
         self.cargarConfig()
@@ -287,6 +291,16 @@ class printtool:
             self.folderProyecto = Path.cwd()
 
         folderData = os.path.join(self.folderProyecto, ".printtool")
+
+        if self.soloLectura:
+            # sin crear la carpeta, migrar ni completar info.md: el proyecto se lee tal cual
+            legacy = not os.path.exists(os.path.join(folderData, "info.md")) and os.path.exists(
+                os.path.join(self.folderProyecto, "info.md")
+            )
+            self.archivoInfo = os.path.join(self.folderProyecto if legacy else folderData, "info.md")
+            self.archivoExtras = os.path.join(self.folderProyecto if legacy else folderData, "extras.md")
+            return
+
         os.makedirs(folderData, exist_ok=True)
 
         archivoInfoLegacy = os.path.join(self.folderProyecto, "info.md")
@@ -335,20 +349,23 @@ class printtool:
 
         self.nombreModelo = self.infoCostos.get("nombre")
         self.linkModelo = self.infoCostos.get("link")
-        self.inventario = int(self.infoCostos.get("inventario", 0))
+        self.inventario = int(self.infoCostos.get("inventario") or 0)
         self.precioVentaFinal = self.infoCostos.get("precio_venta")
         self.skuModelo = self.infoCostos.get("sku", "")
         self.propiedadModelo = self.infoCostos.get("propiedad", "")
         self.descripciónModelo = self.infoCostos.get("descripción", "")
         self.tipoModelo = self.infoCostos.get("tipo", "desconocido")
-        self.tiempoEnsamblado = float(self.infoCostos.get("tiempo_ensamblaje", 0))
-        self.idProductoDolibarr = float(self.infoCostos.get("id_producto_dolibarr", 0))
+        self.tiempoEnsamblado = float(self.infoCostos.get("tiempo_ensamblaje") or 0)
+        # algunos proyectos viejos usan idProductoDolibarr; un valor vacío (null) cuenta como 0
+        self.idProductoDolibarr = float(
+            self.infoCostos.get("id_producto_dolibarr") or self.infoCostos.get("idProductoDolibarr") or 0
+        )
 
         if self.tipoModelo not in self.tipoProductos:
             self.tipoModelo = "desconocido"
 
-        self.totalGramos = float(self.infoCostos.get("total_gramos", 0))
-        self.totalHoras = float(self.infoCostos.get("total_horas", 0))
+        self.totalGramos = float(self.infoCostos.get("total_gramos") or 0)
+        self.totalHoras = float(self.infoCostos.get("total_horas") or 0)
         self.coloresTotales: dict[str, float] = self.infoCostos.get("colores") or {}
 
         self.costoFilamento = float(self.infoCostos.get("precio_filamento", 0))
@@ -855,7 +872,7 @@ class printtool:
 
                 if infoGcode.material is None or infoGcode.tiempo is None:
                     logger.warning(f"No se pudo obtener información de {archivo}, saltando...")
-                    ui.notify(f"No se pudo leer {archivo}; se omite del cálculo.", type="warning")
+                    self.avisar(f"No se pudo leer {archivo}; se omite del cálculo.")
                     continue
 
                 self.archivosGcode.append(infoGcode)
@@ -896,11 +913,20 @@ class printtool:
             logger.warning("No se encontraron archivos G-code en la carpeta del proyecto.")
             return dataArchivo
 
+        if self.soloLectura:
+            return dataArchivo
+
         SalvarValor(self.archivoInfo, "total_gramos", self.totalGramos, local=False)
         SalvarValor(self.archivoInfo, "total_horas", self.totalHoras, local=False)
         SalvarValor(self.archivoInfo, "colores", self.coloresTotales, local=False)
 
         return dataArchivo
+
+    def avisar(self, mensaje: str) -> None:
+        """Aviso al usuario: en el log siempre y en la interfaz cuando la hay."""
+        logger.warning(mensaje)
+        if self.enInterfaz:
+            ui.notify(mensaje, type="warning")
 
     def cargarDataArchivos(self):
         """Cargar datos de los archivos G-code en la carpeta del proyecto (interfaz)."""
@@ -1151,6 +1177,7 @@ class printtool:
         # los widgets se recrean al recargar la página.
         vars(self).clear()
         self.__init__()
+        self.enInterfaz = True
         self.folderProyecto = folder
         self.iniciarSistema()
         ui.navigate.reload()
@@ -1161,6 +1188,8 @@ class printtool:
         Args:
             interface (bool): Indica si se debe mostrar la interfaz completa con cabecera y pie de página.
         """
+
+        self.enInterfaz = True
 
         @ui.page("/")
         def paginaInicio():

@@ -32,6 +32,20 @@ Herramientas para ayudar con emprendimiento impresión 3d
 
 https://pywebview.flowrl.com/guide/installation.html
 
+## Uso sin interfaz (CLI)
+
+Todo lo que calcula la app también se puede pedir desde la terminal, en JSON (sirve para scripts y para
+otras herramientas como [CapaTaz 3D](https://github.com/chepecarlos/capataz-3d)):
+
+```bash
+printtool proyecto info [CARPETA] [-r]       # información y costo; -r relee los G-code. Nunca escribe
+printtool proyecto actualizar [CARPETA] [-s] # relee los G-code y guarda totales en info.md; -s solo simula
+printtool productos listar [CARPETA]         # todos los proyectos con id de Dolibarr (solo lectura)
+```
+
+`info` y `listar` funcionan sobre carpetas de solo lectura (ej. el NAS montado así). Los costos usan la
+configuración de `~/.config/printtool/costos.md`; sin ella salen en 0.
+
 ## Lectura de información en titulo del archivo
 
 - Piezas: {n}pc     Cuantas piezas o repeticiones hay dentro del modelo

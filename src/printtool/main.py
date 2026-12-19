@@ -9,7 +9,7 @@ import typer
 from printtool.MiLibrerias import ConfigurarLogging
 from printtool.printtool import printtool
 from printtool.inventario import inventario
-from printtool.commands import productos
+from printtool.commands import productos, proyecto
 
 logger = ConfigurarLogging(__name__)
 
@@ -23,6 +23,7 @@ app = typer.Typer(
 )
 
 app.add_typer(productos.app, name="productos", help="📦  Consulta productos y su id de Dolibarr.")
+app.add_typer(proyecto.app, name="proyecto", help="🧾  Información, costo y recálculo de un proyecto sin interfaz.")
 
 
 @app.callback()
