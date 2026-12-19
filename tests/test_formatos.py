@@ -1,4 +1,4 @@
-from printtool.printtool import formatearGramos, formatearHoras, nombreLegible, tiempoDesdeNombre
+from printtool.printtool import formatearGramos, formatearHoras, nombreLegible, tiempoDesdeNombre, alturaDesdeNombre
 
 
 def test_formatear_horas():
@@ -23,6 +23,7 @@ def test_nombre_legible():
     assert nombreLegible("Comango") == "Comango"
     assert nombreLegible("10mm_0.4n_0.2mm_PLA_MK4SMMU3_13m") == "10mm 0.4n 0.2mm PLA MK4SMMU3 13m"
     assert nombreLegible("Llavero_mini_PLA_1h") == "Llavero mini"
+    assert nombreLegible("Link_Cabeza_7cm_2pc_PLA") == "Link Cabeza"
 
 
 def test_tiempo_desde_nombre():
@@ -30,3 +31,10 @@ def test_tiempo_desde_nombre():
     assert tiempoDesdeNombre("Link_Espada_2pc_PLA_46m31s") == 46 / 60
     assert tiempoDesdeNombre("Llavero_mini_PLA_1h") == 1
     assert tiempoDesdeNombre("10mm_0.4n_0.2mm_PLA") == 0
+
+
+def test_altura_desde_nombre():
+    assert alturaDesdeNombre("Link_Cabeza_7cm_0.2mm_2pc_PLA_8h41m") == 7
+    assert alturaDesdeNombre("Vaso-12.5cm-PETG") == 12.5
+    assert alturaDesdeNombre("Link_0.4n_0.2mm_PLA") == 0
+    assert alturaDesdeNombre("Atom7cmx_PLA") == 0  # solo como etiqueta suelta

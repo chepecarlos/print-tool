@@ -27,12 +27,13 @@ Separe las partes del nombre con `_` o `-`. PrintTool reconoce estas etiquetas:
 |---|---|---|---|
 | `{n}pc` | piezas por placa (*pieces*) | `2pc` | Siempre: divide gramos y tiempo entre las piezas |
 | `{n}cc` | copias a fabricar | `3cc` | Siempre: multiplica el total |
+| `{n}cm` | altura del modelo | `7cm`, `12.5cm` | Se guarda para usarla después |
 | `{n}g` | gramos de filamento | `45g` | Solo si el G-code no trae los gramos |
 | `{n}h{n}m` | tiempo de impresión | `8h41m`, `46m`, `1h` | Solo si el G-code no trae el tiempo |
 | `0.4n`, `0.2mm`, `PLA`, `MK4SMMU3` | boquilla, capa, material, impresora | | Solo se quitan del nombre mostrado |
 
-**Ejemplo:** `Link_Cabeza_0.4n_0.2mm_2pc_PLA_MK4SMMU3_8h41m.gcode`
-se muestra como **Link Cabeza**, con 2 piezas por placa y 8 h 41 m de impresión.
+**Ejemplo:** `Link_Cabeza_7cm_0.4n_0.2mm_2pc_PLA_MK4SMMU3_8h41m.gcode`
+se muestra como **Link Cabeza**, con 7 cm de altura, 2 piezas por placa y 8 h 41 m de impresión.
 """
 
 

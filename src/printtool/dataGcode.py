@@ -19,6 +19,8 @@ class dataGcode:
     "Cantidad de veces que se repiten las piezas en el modelo"
     copias: int = 1
     "Cantidad de copias a imprimir"
+    altura: float = 0.0
+    "Altura del modelo en cm, sacada del nombre (ej. 7cm); 0 si no viene"
     materialPorPieza: float = 0.0
     "Cantidad de material por pieza en gramos"
     tiempoPorPieza: float = 0.0

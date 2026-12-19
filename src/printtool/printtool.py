@@ -45,9 +45,9 @@ def formatearGramos(gramos: float) -> str:
 
 
 # etiquetas del nombre de archivo que ya salen en otras columnas: piezas, copias, gramos, boquilla,
-# capa, material, impresora y tiempo (ej. Link_Cabeza_0.4n_0.2mm_2pc_PLA_MK4SMMU3_8h41m)
+# capa, altura, material, impresora y tiempo (ej. Link_Cabeza_0.4n_0.2mm_2pc_PLA_MK4SMMU3_8h41m)
 _ETIQUETA_GCODE = re.compile(
-    r"\d+(pc|cc|g)|\d+(\.\d+)?(n|mm)|(\d+d)?(\d+h)?(\d+m)?(\d+s)?"
+    r"\d+(pc|cc|g)|\d+(\.\d+)?(n|mm|cm)|(\d+d)?(\d+h)?(\d+m)?(\d+s)?"
     r"|((PLA|PETG|ABS|ASA|TPU|PC|PA|PVA|HIPS|FLEX|NYLON|CPE|PP)[;,+]?)+"
     r"|(MK\d\w*|MINI\w*|XL\w*|COREONE\w*)"  # mayúsculas como las escribe PrusaSlicer, así "mini" no se borra
 )
@@ -63,6 +63,12 @@ def tiempoDesdeNombre(nombre: str) -> float:
         if t and (t.group(1) or t.group(2)):
             return int(t.group(1) or 0) + int(t.group(2) or 0) / 60
     return 0.0
+
+
+def alturaDesdeNombre(nombre: str) -> float:
+    """Altura en cm de la etiqueta '{n}cm' del nombre ('Link_7cm_PLA' -> 7.0); 0 si no hay."""
+    altura = re.search(r"(?:^|[_\-\s])(\d+(?:\.\d+)?)cm(?=$|[_\-\s])", nombre)
+    return float(altura.group(1)) if altura else 0.0
 
 
 def nombreLegible(nombre: str) -> str:
@@ -1007,6 +1013,8 @@ class printtool:
 
                 infoGcode.materialPorPieza = infoGcode.material / infoGcode.cantidad
                 infoGcode.tiempoPorPieza = infoGcode.tiempo / infoGcode.cantidad
+
+            infoGcode.altura = alturaDesdeNombre(nombre)
 
             buscarCopias = re.search(r"(\d+)cc", nombre)
             if buscarCopias:
