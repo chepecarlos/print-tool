@@ -160,6 +160,8 @@ class printtool:
     tipoProductos: list[str] = ["desconocido", "alcancía", "maceta", "figuras", "otro"]
 
     folderProyecto: str = None
+    VERSION_SIN_MODELO: str = "sin modelo"
+    "Versión de los G-code que no traen printer_model (archivos viejos): se ve, pero no se mezcla"
     soloLectura: bool = False
     "Leer el proyecto sin escribir nada (CLI, CapaTaz, carpetas de solo lectura como el NAS)"
     enInterfaz: bool = False
@@ -368,6 +370,8 @@ class printtool:
         self.totalGramos = float(self.infoCostos.get("total_gramos") or 0)
         self.totalHoras = float(self.infoCostos.get("total_horas") or 0)
         self.coloresTotales: dict[str, float] = self.infoCostos.get("colores") or {}
+        self.versiones: dict[str, dict] = self.infoCostos.get("versiones") or {}
+        self.versionCosto: str = self.infoCostos.get("version_costo") or ""
 
         self.costoFilamento = float(self.infoCostos.get("precio_filamento", 0))
 
@@ -574,6 +578,12 @@ class printtool:
                         "align": "left",
                     },
                     # {'name': 'archivo', 'label': 'Archivo', 'field': 'archivo'},
+                    {
+                        "name": "maquina",
+                        "label": "Máquina",
+                        "field": "maquina",
+                        "align": "left",
+                    },
                     {
                         "name": "cantidad",
                         "label": "Piezas",
@@ -854,6 +864,9 @@ class printtool:
         self.totalHoras = 0
         self.coloresTotales = {}
         self.archivosGcode = []
+        # una versión por modelo de impresora: son alternativas, nunca se suman entre sí
+        self.versiones: dict[str, dict] = {}
+        self.versionCosto = ""
 
         dataArchivo: list[dict] = []
 
@@ -891,6 +904,7 @@ class printtool:
                 )
                 dataArchivo.append(
                     {
+                        "maquina": infoGcode.modelo or self.VERSION_SIN_MODELO,
                         "copias": infoGcode.copias,
                         "nombre": nombreLegible(nombreArchivo),
                         "archivo": archivo,
@@ -904,11 +918,32 @@ class printtool:
                         ],
                     }
                 )
-                self.totalGramos += materialPorUnidad * infoGcode.copias
-                self.totalHoras += tiempoPorUnidad * infoGcode.copias
+                version = self.versiones.setdefault(
+                    infoGcode.modelo or self.VERSION_SIN_MODELO,
+                    {"archivos": 0, "gramos": 0.0, "horas": 0.0, "costo": 0.0, "colores": {}},
+                )
+                version["archivos"] += 1
+                version["gramos"] += materialPorUnidad * infoGcode.copias
+                version["horas"] += tiempoPorUnidad * infoGcode.copias
+                version["costo"] += infoGcode.costo * infoGcode.copias
                 for color, gramos in infoGcode.colores:
                     gramosUnidad = gramos / infoGcode.cantidad * infoGcode.copias
-                    self.coloresTotales[color] = round(self.coloresTotales.get(color, 0) + gramosUnidad, 2)
+                    version["colores"][color] = round(version["colores"].get(color, 0) + gramosUnidad, 2)
+
+        # El producto cuesta lo de su versión más cara (por costo, luego horas y gramos): ir a lo seguro
+        if self.versiones:
+            self.versionCosto = max(
+                self.versiones, key=lambda m: (self.versiones[m]["costo"], self.versiones[m]["horas"], self.versiones[m]["gramos"])
+            )
+            elegida = self.versiones[self.versionCosto]
+            self.totalGramos = elegida["gramos"]
+            self.totalHoras = elegida["horas"]
+            self.coloresTotales = dict(elegida["colores"])
+            for datos in self.versiones.values():
+                for clave in ("gramos", "horas", "costo"):
+                    datos[clave] = round(datos[clave], 3 if clave == "horas" else 2)
+            if len(self.versiones) > 1:
+                logger.info(f"Versiones: {', '.join(self.versiones)}; el costo usa la más cara: {self.versionCosto}")
 
         if dataArchivo == []:
             logger.warning("No se encontraron archivos G-code en la carpeta del proyecto.")
@@ -920,6 +955,8 @@ class printtool:
         SalvarValor(self.archivoInfo, "total_gramos", self.totalGramos, local=False)
         SalvarValor(self.archivoInfo, "total_horas", self.totalHoras, local=False)
         SalvarValor(self.archivoInfo, "colores", self.coloresTotales, local=False)
+        SalvarValor(self.archivoInfo, "versiones", self.versiones, local=False)
+        SalvarValor(self.archivoInfo, "version_costo", self.versionCosto, local=False)
 
         return dataArchivo
 
@@ -945,7 +982,9 @@ class printtool:
 
         dataArchivo.append(
             {
-                "nombre": "Total por unidad",
+                # con varias versiones el total es el de la más cara, no la suma
+                "nombre": "Total por unidad" + (f" ({self.versionCosto}, la versión más cara)" if len(self.versiones) > 1 else ""),
+                "maquina": self.versionCosto if len(self.versiones) > 1 else "",
                 "archivo": "",
                 "material": formatearGramos(self.totalGramos),
                 "tiempo": formatearHoras(self.totalHoras),
@@ -981,6 +1020,14 @@ class printtool:
                 lineasDocumento = "\n".join(lineas[:30])
             else:
                 lineasDocumento = data
+
+            # en .bgcode la línea empieza con bytes del bloque binario: no se exige el inicio de línea
+            # y se ignoran las condiciones de compatibilidad ("printer_model=~/(MK4S|...)/", "printer_model==...")
+            buscarModelo = re.search(
+                r"(?<![\w])printer_model\s*=\s*(?![~=])([^\r\n;\"]+?)\s*$", lineasDocumento, re.M
+            )
+            if buscarModelo:
+                infoGcode.modelo = buscarModelo.group(1).strip()
 
             buscarImpresoraMultiMaterial = re.search(r";\s*printer_model\s*=\s*.*?(MMU\d+)", lineasDocumento)
 

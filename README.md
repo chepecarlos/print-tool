@@ -32,6 +32,14 @@ Herramientas para ayudar con emprendimiento impresión 3d
 
 https://pywebview.flowrl.com/guide/installation.html
 
+## Versiones por máquina
+
+Los G-code de un proyecto se agrupan por el modelo de impresora para el que se laminaron (`printer_model`,
+leído del G-code o del bgcode): cada grupo es una **versión** (ej. MK4SMMU3, Snapmaker U1). Las versiones son
+alternativas: **nunca se suman entre sí**. El total y el costo del producto son los de la **versión más cara**
+(`version_costo`), y `info.md` guarda los datos de cada una en `versiones`. Los G-code sin modelo quedan en la
+versión "sin modelo", aparte.
+
 ## Uso sin interfaz (CLI)
 
 Todo lo que calcula la app también se puede pedir desde la terminal, en JSON (sirve para scripts y para

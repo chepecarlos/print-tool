@@ -60,6 +60,9 @@ def resumen(proyecto: printtool, archivos: bool = False, raiz: str | None = None
         "total_gramos": _redondear(proyecto.totalGramos),
         "total_horas": _redondear(proyecto.totalHoras),
         "colores": proyecto.coloresTotales,
+        # alternativas por modelo de impresora; el total y el costo son los de version_costo (la más cara)
+        "versiones": getattr(proyecto, "versiones", {}) or {},
+        "version_costo": getattr(proyecto, "versionCosto", "") or None,
         "costo_unidad": _redondear(proyecto.costoUnidad),
         "costo_impresion": _redondear(proyecto.costoTotalImpresion),
         "costo_extras": _redondear(proyecto.costoExtras),
@@ -72,6 +75,7 @@ def resumen(proyecto: printtool, archivos: bool = False, raiz: str | None = None
         datos["archivos"] = [
             {
                 "archivo": g.nombre,
+                "maquina": g.modelo or printtool.VERSION_SIN_MODELO,
                 "gramos": _redondear(g.material),
                 "horas": _redondear(g.tiempo, 3),
                 "piezas": g.cantidad,
