@@ -63,3 +63,25 @@ print-tool (o un MCP propio de print-tool con confirmación), no CapaTaz.
 **Desarrollo en la Raspberry Pi (sin pantalla):** `python3 -m venv venv`, instalar `requirements.txt` sin la línea
 `pywebview[gtk]` y luego `pip install -e . --no-deps`. La CLI, la interfaz web y las pruebas (`pytest`, 40 ✓)
 funcionan; la ventana GTK necesitaría `sudo apt install libcairo2-dev libgirepository1.0-dev`.
+
+## Hecho para CapaTaz (2026-12-19, ramas sin unir a master, falta probar la ventana en la PC)
+Cada rama sale de la anterior: `feat/cli-sin-interfaz` → `feat/servidor-api` → `feat/versiones-por-maquina`.
+- [x] **Sin interfaz** (`feat/cli-sin-interfaz`): `printtool proyecto info [-r]` (JSON, solo lectura),
+      `printtool proyecto actualizar [-s]`; `productos listar` en solo lectura; acepta rutas relativas;
+      `idProductoDolibarr` como alias.
+- [x] **API** (`feat/servidor-api`): `printtool servidor [CATALOGO] --host 127.0.0.1 --puerto 8790` con
+      `/api/salud`, `/api/proyectos?texto=&con_dolibarr=`, `/api/proyecto?ruta=&recalcular=`. No sale del catálogo.
+      Con 87 `info.md` reales: 0.14 s, 0 errores.
+- [x] **Versiones por máquina** (`feat/versiones-por-maquina`, abc7313): los G-code se agrupan por `printer_model`
+      y las versiones **nunca se suman**; el costo del producto es el de la versión más cara (costo, luego horas,
+      luego gramos). `info.md` guarda `versiones` y `version_costo`; los que no traen modelo van en "sin modelo".
+      Columna Máquina en la tabla. Lee el modelo de `.bgcode` e ignora `compatible_printers_condition`.
+- Pruebas: 55 ✓.
+
+## Pendientes para CapaTaz
+- [ ] Probar las tres ramas en la ventana (PC) y unirlas a master.
+- [ ] `printtool proyecto unir [--simular]`: juntar los `.printtool` por subcarpeta de máquina (Pokebola 15cm y
+      15cm/MK4S) en uno solo con versiones.
+- [ ] Importar `tkinter` solo al usarlo, para correr `printtool servidor` en un contenedor sin pantalla.
+- [ ] Contenedor `dockers/printtool/` con el NAS en solo lectura y una copia de `costos.md`.
+- [ ] Las ideas de la propuesta de arriba (receta, vigente, colores por slot, modelo común, temporada).
