@@ -244,7 +244,8 @@ class printtool:
 
         proyectos: list[str] = []
         for carpeta, subcarpetas, _archivos in os.walk(ruta):
-            subcarpetas[:] = [d for d in subcarpetas if not d.startswith(".")]
+            # ocultas, y en un NAS Synology @eaDir, #recycle y #snapshot
+            subcarpetas[:] = [d for d in subcarpetas if not d.startswith((".", "@", "#"))]
             if printtool.esProyecto(carpeta):
                 proyectos.append(carpeta)
         return proyectos

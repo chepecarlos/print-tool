@@ -55,5 +55,21 @@ def comandoInventario(
     inventarioProyectos.cargarGUI()
 
 
+@app.command("servidor")
+def comandoServidor(
+    catalogo: Path = typer.Argument(Path.cwd(), help="Carpeta raíz del catálogo de proyectos."),
+    host: str = typer.Option("127.0.0.1", "--host", help="0.0.0.0 para la red de Docker; sin autenticación."),
+    puerto: int = typer.Option(8790, "--puerto", "-p", help="Puerto HTTP."),
+) -> None:
+    """🌐  API JSON de solo lectura con los proyectos del catálogo (para CapaTaz y otras herramientas)."""
+
+    import uvicorn
+
+    from printtool.api import crearApp
+
+    logger.info(f"API de PrintTool en http://{host}:{puerto}/api (catálogo {catalogo})")
+    uvicorn.run(crearApp(catalogo), host=host, port=puerto, log_level="warning")
+
+
 if __name__ == "__main__":
     app()

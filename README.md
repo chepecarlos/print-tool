@@ -43,6 +43,21 @@ printtool proyecto actualizar [CARPETA] [-s] # relee los G-code y guarda totales
 printtool productos listar [CARPETA]         # todos los proyectos con id de Dolibarr (solo lectura)
 ```
 
+### API para otras herramientas
+
+```bash
+printtool servidor [CATALOGO] [--host 127.0.0.1] [--puerto 8790]
+```
+
+API JSON de **solo lectura** (no escribe nunca en los proyectos), sin autenticación: publicarla solo en
+localhost o en una red interna de Docker.
+
+| Ruta | |
+|---|---|
+| `GET /api/salud` | Catálogo legible y si hay configuración de costos |
+| `GET /api/proyectos?texto=&con_dolibarr=` | Todos los proyectos con sus totales guardados y su costo |
+| `GET /api/proyecto?ruta=<relativa>&recalcular=` | Un proyecto; con `recalcular` (por defecto) los datos de cada G-code |
+
 `info` y `listar` funcionan sobre carpetas de solo lectura (ej. el NAS montado así). Los costos usan la
 configuración de `~/.config/printtool/costos.md`; sin ella salen en 0.
 
