@@ -899,8 +899,10 @@ class printtool:
                     materialPorUnidad = materialPorUnidad / infoGcode.cantidad
                     logger.info(f"Por pieza: {tiempoPorUnidad:.2f} horas, {materialPorUnidad:.2f} gramos.")
 
-                infoGcode.costo = (materialPorUnidad * self.costoGramo + tiempoPorUnidad * costoHoraImpresion) * (
-                    1 + float(self.errorFabricacion) / 100
+                # misma fórmula que calcularCostos: el error de fabricación solo encarece el filamento
+                infoGcode.costo = (
+                    materialPorUnidad * self.costoGramo * (1 + float(self.errorFabricacion) / 100)
+                    + tiempoPorUnidad * costoHoraImpresion
                 )
                 dataArchivo.append(
                     {

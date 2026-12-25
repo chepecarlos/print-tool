@@ -151,6 +151,22 @@ def test_versiones_por_maquina_no_se_suman_y_el_costo_es_la_mas_cara(tmp_path):
     assert {a["archivo"]: a["maquina"] for a in datos["archivos"]}["completa_u1"] == "Snapmaker U1"
 
 
+def test_el_costo_de_la_version_es_el_costo_de_impresion(tmp_path):
+    from printtool.servicio import infoProyecto
+
+    carpeta = tmp_path / "tnt"
+    _proyecto(carpeta)
+    (carpeta / "hongito_2pc.gcode").unlink()
+    (carpeta / "caja_mk4.gcode").write_text(_gcode("MK4SMMU3", 200, "5h 0m 0s"))
+    (carpeta / "tapa_u1.gcode").write_text(_gcode("Snapmaker U1", 40, "1h 0m 0s"))
+    costos = {"precio_filamento": 20, "error_fabricacion": 10, "costo_electricidad": 0.2, "consumo_impresora": 100}
+
+    datos = infoProyecto(carpeta, recalcular=True, infoBase=costos)
+
+    # el error (10 %) solo va al filamento, igual que en el costo del proyecto
+    assert datos["versiones"][datos["version_costo"]]["costo"] == datos["costo_impresion"]
+
+
 def test_el_modelo_se_lee_del_bgcode(tmp_path):
     archivo = tmp_path / "pieza.bgcode"
     # en .bgcode la línea empieza con bytes del bloque binario y no lleva "; "
