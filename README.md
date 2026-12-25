@@ -32,13 +32,14 @@ Herramientas para ayudar con emprendimiento impresión 3d
 
 https://pywebview.flowrl.com/guide/installation.html
 
-## Versiones por máquina
+## Versiones por carpeta
 
-Los G-code de un proyecto se agrupan por el modelo de impresora para el que se laminaron (`printer_model`,
-leído del G-code o del bgcode): cada grupo es una **versión** (ej. MK4SMMU3, Snapmaker U1). Las versiones son
-alternativas: **nunca se suman entre sí**. El total y el costo del producto son los de la **versión más cara**
-(`version_costo`), y `info.md` guarda los datos de cada una en `versiones`. Los G-code sin modelo quedan en la
-versión "sin modelo", aparte.
+Los G-code de **una misma carpeta se suman** (son las partes de una unidad), aunque se laminen para máquinas
+distintas: ej. la cabeza en la Snapmaker U1 y la base en la COREONE. Cada **subcarpeta** (que no sea otro proyecto)
+es otra **versión** del producto, ej. `u1/` con todo laminado para la U1. Las versiones son alternativas: **nunca se
+suman entre sí**. El total y el costo del producto son los de la **versión más cara** (`version_costo`), e `info.md`
+guarda los datos de cada una en `versiones`, con sus máquinas (`printer_model` del G-code). Los G-code de la carpeta
+del proyecto forman la versión "carpeta principal".
 
 ## Uso sin interfaz (CLI)
 

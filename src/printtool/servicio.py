@@ -8,8 +8,6 @@ from pathlib import Path
 
 from printtool.printtool import printtool
 
-SUFIJOS = (".gcode", ".bgcode")
-
 
 class ProyectoInvalido(ValueError):
     "La carpeta no existe, no es un proyecto o queda fuera del catálogo"
@@ -17,20 +15,6 @@ class ProyectoInvalido(ValueError):
 
 def _redondear(valor, decimales=2):
     return round(float(valor), decimales) if valor is not None else None
-
-
-def gcodeEnSubcarpetas(folder: str) -> list[str]:
-    """G-code de las subcarpetas que no son otro proyecto (ej. una por máquina). No entran en el total."""
-    encontrados = []
-    for carpeta, subcarpetas, archivos in os.walk(folder):
-        if carpeta != folder and printtool.esProyecto(carpeta):
-            subcarpetas[:] = []
-            continue
-        subcarpetas[:] = [d for d in subcarpetas if not d.startswith((".", "@", "#"))]
-        if carpeta == folder:
-            continue
-        encontrados += [os.path.relpath(os.path.join(carpeta, a), folder) for a in sorted(archivos) if a.endswith(SUFIJOS)]
-    return encontrados
 
 
 def cargarProyecto(folder: Path | str, soloLectura: bool = True, infoBase: dict | None = None) -> printtool:
@@ -60,7 +44,7 @@ def resumen(proyecto: printtool, archivos: bool = False, raiz: str | None = None
         "total_gramos": _redondear(proyecto.totalGramos),
         "total_horas": _redondear(proyecto.totalHoras),
         "colores": proyecto.coloresTotales,
-        # alternativas por modelo de impresora; el total y el costo son los de version_costo (la más cara)
+        # alternativas por carpeta (la principal y cada subcarpeta); el total y el costo son los de version_costo (la más cara)
         "versiones": getattr(proyecto, "versiones", {}) or {},
         "version_costo": getattr(proyecto, "versionCosto", "") or None,
         "costo_unidad": _redondear(proyecto.costoUnidad),
@@ -75,7 +59,8 @@ def resumen(proyecto: printtool, archivos: bool = False, raiz: str | None = None
         datos["archivos"] = [
             {
                 "archivo": g.nombre,
-                "maquina": g.modelo or printtool.VERSION_SIN_MODELO,
+                "version": g.version,
+                "maquina": g.modelo or printtool.SIN_MODELO,
                 "gramos": _redondear(g.material),
                 "horas": _redondear(g.tiempo, 3),
                 "piezas": g.cantidad,
@@ -85,7 +70,6 @@ def resumen(proyecto: printtool, archivos: bool = False, raiz: str | None = None
             }
             for g in proyecto.archivosGcode
         ]
-        datos["gcode_en_subcarpetas"] = gcodeEnSubcarpetas(ruta)
     return datos
 
 

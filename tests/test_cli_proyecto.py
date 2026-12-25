@@ -46,7 +46,7 @@ def _devolverEscritura(carpeta):
 def test_info_lee_los_gcode_sin_escribir(tmp_path):
     carpeta = _proyecto(tmp_path / "hongito")
     (carpeta / "MK4S").mkdir()
-    (carpeta / "MK4S" / "otra_maquina.gcode").write_text(GCODE)
+    (carpeta / "MK4S" / "otra_maquina.gcode").write_text(_gcode("MK4SMMU3", 5, "0h 30m 0s"))
     antes = (carpeta / ".printtool" / "info.md").read_text()
     _soloLectura(carpeta)
     try:
@@ -64,8 +64,8 @@ def test_info_lee_los_gcode_sin_escribir(tmp_path):
     assert datos["total_horas"] == 0.75
     assert datos["archivos"][0]["piezas"] == 2
     assert datos["archivos"][0]["colores"] == [{"color": "#FF0000", "gramos": 10.0}, {"color": "#FFFFFF", "gramos": 2.5}]
-    # los G-code de otra máquina se listan, pero no se suman
-    assert datos["gcode_en_subcarpetas"] == [os.path.join("MK4S", "otra_maquina.gcode")]
+    # la subcarpeta es otra versión: no se suma a la principal
+    assert set(datos["versiones"]) == {"carpeta principal", "MK4S"}
     assert (carpeta / ".printtool" / "info.md").read_text() == antes
 
 
@@ -126,29 +126,44 @@ def _gcode(modelo, gramos, tiempo):
     )
 
 
-def test_versiones_por_maquina_no_se_suman_y_el_costo_es_la_mas_cara(tmp_path):
-    carpeta = tmp_path / "pokebola"
+def test_versiones_por_carpeta_lo_de_una_carpeta_se_suma_y_el_costo_es_la_mas_cara(tmp_path):
+    carpeta = tmp_path / "charizard"
     _proyecto(carpeta)
     (carpeta / "hongito_2pc.gcode").unlink()
-    # la versión MK4S son dos partes; la U1 una sola pieza; un G-code viejo sin modelo
-    (carpeta / "base_mk4.gcode").write_text(_gcode("MK4SMMU3", 100, "4h 0m 0s"))
-    (carpeta / "cinturon_mk4.gcode").write_text(_gcode("MK4SMMU3", 40, "1h 0m 0s"))
-    (carpeta / "completa_u1.gcode").write_text(_gcode("Snapmaker U1", 120, "3h 0m 0s"))
-    (carpeta / "viejo.gcode").write_text("; sin cabecera\n")
+    # en la misma carpeta se suman aunque sean de máquinas distintas (cabeza en la U1, base en la COREONE)
+    (carpeta / "cabeza.gcode").write_text(_gcode("Snapmaker U1", 100, "4h 0m 0s"))
+    (carpeta / "base.gcode").write_text(_gcode("COREONE", 40, "1h 0m 0s"))
+    # una subcarpeta es otra versión del mismo producto: alternativa, no se suma
+    (carpeta / "u1").mkdir()
+    (carpeta / "u1" / "completa.gcode").write_text(_gcode("Snapmaker U1", 120, "3h 0m 0s"))
+    # una subcarpeta que es otro proyecto no cuenta
+    _proyecto(carpeta / "otro_tamano")
 
     datos = json.loads(runner.invoke(comandos.app, ["info", str(carpeta), "-r"]).output)
 
     v = datos["versiones"]
-    # el viejo sin modelo queda aparte: se ve, pero no se mezcla con ninguna versión
-    assert set(v) == {"MK4SMMU3", "Snapmaker U1", "sin modelo"}
-    assert v["sin modelo"]["archivos"] == 1
-    assert v["MK4SMMU3"]["archivos"] == 2 and v["MK4SMMU3"]["gramos"] == 140.0 and v["MK4SMMU3"]["horas"] == 5.0
-    assert v["Snapmaker U1"]["gramos"] == 120.0
-    # sin costos configurados empatan en 0: decide el tiempo, la MK4S (5 h) es la más cara
-    assert datos["version_costo"] == "MK4SMMU3"
+    assert set(v) == {"carpeta principal", "u1"}
+    assert v["carpeta principal"]["gramos"] == 140.0 and v["carpeta principal"]["horas"] == 5.0
+    assert v["carpeta principal"]["maquinas"] == ["COREONE", "Snapmaker U1"]
+    assert v["u1"]["gramos"] == 120.0
+    # sin costos configurados empatan en 0: decide el tiempo, la principal (5 h) es la más cara
+    assert datos["version_costo"] == "carpeta principal"
     assert datos["total_gramos"] == 140.0  # no 260: las versiones no se suman
-    assert datos["total_horas"] == 5.0
-    assert {a["archivo"]: a["maquina"] for a in datos["archivos"]}["completa_u1"] == "Snapmaker U1"
+    archivos = {a["archivo"]: (a["version"], a["maquina"]) for a in datos["archivos"]}
+    assert archivos["completa"] == ("u1", "Snapmaker U1") and archivos["base"] == ("carpeta principal", "COREONE")
+
+
+def test_proyecto_con_todo_en_una_subcarpeta(tmp_path):
+    # ej. MuñecoNieveLampara: la carpeta del proyecto no tiene G-code, todo está en 03.Gcode
+    carpeta = tmp_path / "muneco"
+    _proyecto(carpeta)
+    (carpeta / "hongito_2pc.gcode").unlink()
+    (carpeta / "03.Gcode").mkdir()
+    (carpeta / "03.Gcode" / "cuerpo.gcode").write_text(_gcode("MK4SMMU3", 80, "2h 0m 0s"))
+
+    datos = json.loads(runner.invoke(comandos.app, ["info", str(carpeta), "-r"]).output)
+
+    assert datos["version_costo"] == "03.Gcode" and datos["total_gramos"] == 80.0
 
 
 def test_el_costo_de_la_version_es_el_costo_de_impresion(tmp_path):

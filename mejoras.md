@@ -72,16 +72,20 @@ Cada rama sale de la anterior: `feat/cli-sin-interfaz` → `feat/servidor-api` �
 - [x] **API** (`feat/servidor-api`): `printtool servidor [CATALOGO] --host 127.0.0.1 --puerto 8790` con
       `/api/salud`, `/api/proyectos?texto=&con_dolibarr=`, `/api/proyecto?ruta=&recalcular=`. No sale del catálogo.
       Con 87 `info.md` reales: 0.14 s, 0 errores.
-- [x] **Versiones por máquina** (`feat/versiones-por-maquina`, abc7313): los G-code se agrupan por `printer_model`
-      y las versiones **nunca se suman**; el costo del producto es el de la versión más cara (costo, luego horas,
-      luego gramos). `info.md` guarda `versiones` y `version_costo`; los que no traen modelo van en "sin modelo".
-      Columna Máquina en la tabla. Lee el modelo de `.bgcode` e ignora `compatible_printers_condition`.
-- Pruebas: 55 ✓.
+- [x] **Versiones por carpeta** (`feat/versiones-por-maquina`): lo de una misma carpeta se suma (partes en máquinas
+      distintas, ej. Charizard); cada subcarpeta es una versión y las versiones **nunca se suman**; el costo del
+      producto es el de la versión más cara (costo, luego horas, luego gramos). `info.md` guarda `versiones` (con
+      `maquinas`) y `version_costo`. Columnas Versión y Máquina en la tabla. Lee el modelo de `.bgcode` e ignora
+      `compatible_printers_condition`.
+- Pruebas: 57 ✓ (probado en la PC: CLI, API y ventana, 2026-12-25).
 
 ## Pendientes para CapaTaz
 - [ ] Probar las tres ramas en la ventana (PC) y unirlas a master.
 - [ ] `printtool proyecto unir [--simular]`: juntar los `.printtool` por subcarpeta de máquina (Pokebola 15cm y
       15cm/MK4S) en uno solo con versiones.
+- [ ] Reordenar en el NAS los proyectos con versiones mezcladas en una carpeta (ej. TNT 12cm_nuevo: la tapadera de la
+      U1 junto a la de la MK4S se suma) y revisar `Luffy/10cm/test` y el `.printtool` de `14.Displays`.
+- [ ] Pestaña Fabricación: su total suma todos los G-code, también los de otras versiones.
 - [ ] Importar `tkinter` solo al usarlo, para correr `printtool servidor` en un contenedor sin pantalla.
 - [ ] Contenedor `dockers/printtool/` con el NAS en solo lectura y una copia de `costos.md`.
 - [ ] Las ideas de la propuesta de arriba (receta, vigente, colores por slot, modelo común, temporada).

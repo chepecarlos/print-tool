@@ -160,8 +160,10 @@ class printtool:
     tipoProductos: list[str] = ["desconocido", "alcancía", "maceta", "figuras", "otro"]
 
     folderProyecto: str = None
-    VERSION_SIN_MODELO: str = "sin modelo"
-    "Versión de los G-code que no traen printer_model (archivos viejos): se ve, pero no se mezcla"
+    VERSION_PRINCIPAL: str = "carpeta principal"
+    "Versión de los G-code que están directo en la carpeta del proyecto (las subcarpetas son otras versiones)"
+    SIN_MODELO: str = "sin modelo"
+    "Máquina de los G-code que no traen printer_model (archivos viejos)"
     soloLectura: bool = False
     "Leer el proyecto sin escribir nada (CLI, CapaTaz, carpetas de solo lectura como el NAS)"
     enInterfaz: bool = False
@@ -239,6 +241,21 @@ class printtool:
         )
         legacy = os.path.exists(os.path.join(folder, "info.md")) and os.path.exists(os.path.join(folder, "extras.md"))
         return nuevo or legacy
+
+    @staticmethod
+    def buscarGcode(folder: str) -> list[str]:
+        """G-code del proyecto, relativos a folder: los de la carpeta y los de sus subcarpetas que no son otro proyecto."""
+        encontrados = []
+        for carpeta, subcarpetas, archivos in os.walk(folder):
+            if carpeta != folder and printtool.esProyecto(carpeta):
+                subcarpetas[:] = []
+                continue
+            # ordenado para que versiones salga igual en info.md cada vez
+            subcarpetas[:] = sorted(d for d in subcarpetas if not d.startswith((".", "@", "#")))
+            encontrados += [
+                os.path.relpath(os.path.join(carpeta, a), folder) for a in sorted(archivos) if a.endswith((".gcode", ".bgcode"))
+            ]
+        return encontrados
 
     @staticmethod
     def buscarProyectos(ruta: str) -> list[str]:
@@ -579,6 +596,12 @@ class printtool:
                     },
                     # {'name': 'archivo', 'label': 'Archivo', 'field': 'archivo'},
                     {
+                        "name": "version",
+                        "label": "Versión",
+                        "field": "version",
+                        "align": "left",
+                    },
+                    {
                         "name": "maquina",
                         "label": "Máquina",
                         "field": "maquina",
@@ -864,7 +887,7 @@ class printtool:
         self.totalHoras = 0
         self.coloresTotales = {}
         self.archivosGcode = []
-        # una versión por modelo de impresora: son alternativas, nunca se suman entre sí
+        # una versión por carpeta (la del proyecto y cada subcarpeta): son alternativas, nunca se suman entre sí
         self.versiones: dict[str, dict] = {}
         self.versionCosto = ""
 
@@ -874,63 +897,68 @@ class printtool:
         sufijoArchivo = (".bgcode", ".gcode")
         costoHoraImpresion = self.calculoHoraImpresion()
         self.cargarCostoPorGramo()
-        for archivo in os.listdir(self.folderProyecto):
-            if archivo.endswith(sufijoArchivo):
-                logger.info(f"Archivo encontrado: {archivo}")
-                for subfijo in sufijoArchivo:
-                    if subfijo in archivo:
-                        tipoArchivo = subfijo
-                        nombreArchivo = archivo.removesuffix(subfijo)
-                rutaCompleta = os.path.join(self.folderProyecto, archivo)
-                infoGcode = self.cargarDataGcode(nombreArchivo, rutaCompleta, tipoArchivo)
+        for relativo in self.buscarGcode(str(self.folderProyecto)):
+            archivo = os.path.basename(relativo)
+            # cada carpeta es una versión: lo de la misma carpeta se suma, sea de la máquina que sea
+            grupo = os.path.dirname(relativo) or self.VERSION_PRINCIPAL
+            logger.info(f"Archivo encontrado: {archivo}")
+            for subfijo in sufijoArchivo:
+                if subfijo in archivo:
+                    tipoArchivo = subfijo
+                    nombreArchivo = archivo.removesuffix(subfijo)
+            rutaCompleta = os.path.join(self.folderProyecto, relativo)
+            infoGcode = self.cargarDataGcode(nombreArchivo, rutaCompleta, tipoArchivo)
 
-                if infoGcode.material is None or infoGcode.tiempo is None:
-                    logger.warning(f"No se pudo obtener información de {archivo}, saltando...")
-                    self.avisar(f"No se pudo leer {archivo}; se omite del cálculo.")
-                    continue
+            if infoGcode.material is None or infoGcode.tiempo is None:
+                logger.warning(f"No se pudo obtener información de {archivo}, saltando...")
+                self.avisar(f"No se pudo leer {archivo}; se omite del cálculo.")
+                continue
 
-                self.archivosGcode.append(infoGcode)
-                tiempoPorUnidad = infoGcode.tiempo
-                materialPorUnidad = infoGcode.material
+            infoGcode.version = grupo
+            self.archivosGcode.append(infoGcode)
+            tiempoPorUnidad = infoGcode.tiempo
+            materialPorUnidad = infoGcode.material
 
-                if infoGcode.cantidad > 1:
-                    logger.info(f"Archivo {archivo} tiene {infoGcode.cantidad} piezas.")
-                    tiempoPorUnidad = tiempoPorUnidad / infoGcode.cantidad
-                    materialPorUnidad = materialPorUnidad / infoGcode.cantidad
-                    logger.info(f"Por pieza: {tiempoPorUnidad:.2f} horas, {materialPorUnidad:.2f} gramos.")
+            if infoGcode.cantidad > 1:
+                logger.info(f"Archivo {archivo} tiene {infoGcode.cantidad} piezas.")
+                tiempoPorUnidad = tiempoPorUnidad / infoGcode.cantidad
+                materialPorUnidad = materialPorUnidad / infoGcode.cantidad
+                logger.info(f"Por pieza: {tiempoPorUnidad:.2f} horas, {materialPorUnidad:.2f} gramos.")
 
-                # misma fórmula que calcularCostos: el error de fabricación solo encarece el filamento
-                infoGcode.costo = (
-                    materialPorUnidad * self.costoGramo * (1 + float(self.errorFabricacion) / 100)
-                    + tiempoPorUnidad * costoHoraImpresion
-                )
-                dataArchivo.append(
-                    {
-                        "maquina": infoGcode.modelo or self.VERSION_SIN_MODELO,
-                        "copias": infoGcode.copias,
-                        "nombre": nombreLegible(nombreArchivo),
-                        "archivo": archivo,
-                        "material": formatearGramos(materialPorUnidad),
-                        "tiempo": formatearHoras(tiempoPorUnidad),
-                        "cantidad": infoGcode.cantidad,
-                        "costo": f"{self.símboloMoneda} {infoGcode.costo:.2f}",
-                        "colores": [
-                            {"color": c, "gramos": formatearGramos(g / infoGcode.cantidad)}
-                            for c, g in infoGcode.colores
-                        ],
-                    }
-                )
-                version = self.versiones.setdefault(
-                    infoGcode.modelo or self.VERSION_SIN_MODELO,
-                    {"archivos": 0, "gramos": 0.0, "horas": 0.0, "costo": 0.0, "colores": {}},
-                )
-                version["archivos"] += 1
-                version["gramos"] += materialPorUnidad * infoGcode.copias
-                version["horas"] += tiempoPorUnidad * infoGcode.copias
-                version["costo"] += infoGcode.costo * infoGcode.copias
-                for color, gramos in infoGcode.colores:
-                    gramosUnidad = gramos / infoGcode.cantidad * infoGcode.copias
-                    version["colores"][color] = round(version["colores"].get(color, 0) + gramosUnidad, 2)
+            # misma fórmula que calcularCostos: el error de fabricación solo encarece el filamento
+            infoGcode.costo = (
+                materialPorUnidad * self.costoGramo * (1 + float(self.errorFabricacion) / 100)
+                + tiempoPorUnidad * costoHoraImpresion
+            )
+            dataArchivo.append(
+                {
+                    "version": grupo,
+                    "maquina": infoGcode.modelo or self.SIN_MODELO,
+                    "copias": infoGcode.copias,
+                    "nombre": nombreLegible(nombreArchivo),
+                    "archivo": relativo,
+                    "material": formatearGramos(materialPorUnidad),
+                    "tiempo": formatearHoras(tiempoPorUnidad),
+                    "cantidad": infoGcode.cantidad,
+                    "costo": f"{self.símboloMoneda} {infoGcode.costo:.2f}",
+                    "colores": [
+                        {"color": c, "gramos": formatearGramos(g / infoGcode.cantidad)}
+                        for c, g in infoGcode.colores
+                    ],
+                }
+            )
+            version = self.versiones.setdefault(
+                grupo, {"archivos": 0, "maquinas": [], "gramos": 0.0, "horas": 0.0, "costo": 0.0, "colores": {}}
+            )
+            version["archivos"] += 1
+            if infoGcode.modelo and infoGcode.modelo not in version["maquinas"]:
+                version["maquinas"].append(infoGcode.modelo)
+            version["gramos"] += materialPorUnidad * infoGcode.copias
+            version["horas"] += tiempoPorUnidad * infoGcode.copias
+            version["costo"] += infoGcode.costo * infoGcode.copias
+            for color, gramos in infoGcode.colores:
+                gramosUnidad = gramos / infoGcode.cantidad * infoGcode.copias
+                version["colores"][color] = round(version["colores"].get(color, 0) + gramosUnidad, 2)
 
         # El producto cuesta lo de su versión más cara (por costo, luego horas y gramos): ir a lo seguro
         if self.versiones:
@@ -986,7 +1014,7 @@ class printtool:
             {
                 # con varias versiones el total es el de la más cara, no la suma
                 "nombre": "Total por unidad" + (f" ({self.versionCosto}, la versión más cara)" if len(self.versiones) > 1 else ""),
-                "maquina": self.versionCosto if len(self.versiones) > 1 else "",
+                "version": self.versionCosto if len(self.versiones) > 1 else "",
                 "archivo": "",
                 "material": formatearGramos(self.totalGramos),
                 "tiempo": formatearHoras(self.totalHoras),
