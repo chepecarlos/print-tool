@@ -72,6 +72,27 @@ def nombreLegible(nombre: str) -> str:
     return " ".join(partes) or nombre.replace("_", " ").replace("-", " ")
 
 
+def filasVersion(filas: list[dict], versiones: dict[str, dict], versionCosto: str, elegida: str, moneda: str) -> list[dict]:
+    """Filas de G-code de la versión elegida ("" = todas) más su fila de total; el costo siempre usa versionCosto."""
+    filas = [f for f in filas if elegida in ("", f["version"])]
+    if not versiones:
+        return filas
+    version = elegida or versionCosto
+    datos = versiones[version]
+    nombre = "Total por unidad"
+    if len(versiones) > 1:
+        nombre += f" ({version}, la versión más cara)" if version == versionCosto else f" ({version}; el costo usa {versionCosto})"
+    total = {
+        "nombre": nombre,
+        "version": version if len(versiones) > 1 else "",
+        "archivo": "",
+        "material": formatearGramos(datos["gramos"]),
+        "tiempo": formatearHoras(datos["horas"]),
+        "costo": f"{moneda} {datos['costo']:.2f}",
+    }
+    return filas + [total]
+
+
 # celda de tabla con muestras de color; filas con "colores": [{"color": "#hex", "gramos": "12.00 g"}]
 SLOT_COLORES = r"""
 <q-td :props="props">
@@ -199,6 +220,10 @@ class printtool:
     "Tabla de archivos a imprimir, para pestaña Fabricación"
 
     tablaDataGcode = None
+    filasGcode: list[dict] = []
+    "Filas de todos los G-code del último cálculo; la tabla muestra las de la versión elegida"
+    selectorVersion = None
+    "Desplegable para ver una versión (subcarpeta) en la tabla de G-code"
     "Tabla de datos de los archivos G-code (material, tiempo, tipo, color), para pestaña Modelo"
 
     tabInfo: ui.tab = None
@@ -635,6 +660,10 @@ class printtool:
                     },
                 ]
 
+                # solo se ve con varias versiones (subcarpetas); elegir una filtra la tabla, no cambia el costo
+                self.selectorVersion = ui.select({"": "Todas las versiones"}, value="", label="Versión", on_change=self.mostrarVersion)
+                self.selectorVersion.classes("w-full max-w-xl").set_visibility(False)
+
                 # nombres de archivo largos: QTable hace scroll horizontal dentro de sí misma, no la página
                 self.tablaDataGcode = ui.table(
                     columns=infoArchivo,
@@ -1010,21 +1039,26 @@ class printtool:
             )
             return
 
-        dataArchivo.append(
-            {
-                # con varias versiones el total es el de la más cara, no la suma
-                "nombre": "Total por unidad" + (f" ({self.versionCosto}, la versión más cara)" if len(self.versiones) > 1 else ""),
-                "version": self.versionCosto if len(self.versiones) > 1 else "",
-                "archivo": "",
-                "material": formatearGramos(self.totalGramos),
-                "tiempo": formatearHoras(self.totalHoras),
-            }
-        )
-
-        self.tablaDataGcode.rows = dataArchivo
-        self.tablaDataGcode.update()
+        self.filasGcode = dataArchivo
+        opciones = {"": "Todas las versiones"}
+        for nombre, v in self.versiones.items():
+            opciones[nombre] = (
+                f"{nombre} · {', '.join(v['maquinas']) or self.SIN_MODELO} · {formatearGramos(v['gramos'])} · "
+                f"{formatearHoras(v['horas'])} · {self.símboloMoneda} {v['costo']:.2f}"
+                + (" (costo)" if nombre == self.versionCosto else "")
+            )
+        self.selectorVersion.set_options(opciones, value=self.selectorVersion.value if self.selectorVersion.value in opciones else "")
+        self.selectorVersion.set_visibility(len(self.versiones) > 1)
+        self.mostrarVersion()
         self.tablaFabricacion.rows = filasFabricacion(self.archivosGcode)
         self.mostrarColores.refresh()
+
+    def mostrarVersion(self, _=None) -> None:
+        """Mostrar en la tabla los G-code de la versión elegida en el desplegable y su total."""
+        self.tablaDataGcode.rows = filasVersion(
+            self.filasGcode, self.versiones, self.versionCosto, self.selectorVersion.value or "", self.símboloMoneda
+        )
+        self.tablaDataGcode.update()
 
     def cargarDataGcode(self, nombre: str, archivo: str, tipoArchivo: str) -> dataGcode:
         """Cargar datos de un archivo G-code.

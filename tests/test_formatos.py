@@ -30,3 +30,21 @@ def test_tiempo_desde_nombre():
     assert tiempoDesdeNombre("Link_Espada_2pc_PLA_46m31s") == 46 / 60
     assert tiempoDesdeNombre("Llavero_mini_PLA_1h") == 1
     assert tiempoDesdeNombre("10mm_0.4n_0.2mm_PLA") == 0
+
+
+def test_filas_version():
+    from printtool.printtool import filasVersion
+
+    filas = [{"archivo": "caja", "version": "carpeta principal"}, {"archivo": "u1/tapa", "version": "u1"}]
+    versiones = {"carpeta principal": {"gramos": 200, "horas": 5, "costo": 8}, "u1": {"gramos": 40, "horas": 1, "costo": 1.5}}
+
+    todas = filasVersion(filas, versiones, "carpeta principal", "", "$")
+    assert [f["archivo"] for f in todas] == ["caja", "u1/tapa", ""]
+    assert todas[-1]["material"] == "200.00 g" and "la versión más cara" in todas[-1]["nombre"]
+
+    u1 = filasVersion(filas, versiones, "carpeta principal", "u1", "$")
+    assert [f["archivo"] for f in u1] == ["u1/tapa", ""]
+    assert u1[-1]["costo"] == "$ 1.50" and "el costo usa carpeta principal" in u1[-1]["nombre"]
+
+    # una sola versión: sin nombre de versión en el total
+    assert filasVersion(filas[:1], {"carpeta principal": versiones["carpeta principal"]}, "carpeta principal", "", "$")[-1]["nombre"] == "Total por unidad"
