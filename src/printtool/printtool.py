@@ -78,6 +78,27 @@ def nombreLegible(nombre: str) -> str:
     return " ".join(partes) or nombre.replace("_", " ").replace("-", " ")
 
 
+def filasVersion(filas: list[dict], versiones: dict[str, dict], versionCosto: str, elegida: str, moneda: str) -> list[dict]:
+    """Filas de G-code de la versión elegida ("" = todas) más su fila de total; el costo siempre usa versionCosto."""
+    filas = [f for f in filas if elegida in ("", f["version"])]
+    if not versiones:
+        return filas
+    version = elegida or versionCosto
+    datos = versiones[version]
+    nombre = "Total por unidad"
+    if len(versiones) > 1:
+        nombre += f" ({version}, la versión más cara)" if version == versionCosto else f" ({version}; el costo usa {versionCosto})"
+    total = {
+        "nombre": nombre,
+        "version": version if len(versiones) > 1 else "",
+        "archivo": "",
+        "material": formatearGramos(datos["gramos"]),
+        "tiempo": formatearHoras(datos["horas"]),
+        "costo": f"{moneda} {datos['costo']:.2f}",
+    }
+    return filas + [total]
+
+
 # celda de tabla con muestras de color; filas con "colores": [{"color": "#hex", "gramos": "12.00 g"}]
 SLOT_COLORES = r"""
 <q-td :props="props">
@@ -166,6 +187,14 @@ class printtool:
     tipoProductos: list[str] = ["desconocido", "alcancía", "maceta", "figuras", "otro"]
 
     folderProyecto: str = None
+    VERSION_PRINCIPAL: str = "carpeta principal"
+    "Versión de los G-code que están directo en la carpeta del proyecto (las subcarpetas son otras versiones)"
+    SIN_MODELO: str = "sin modelo"
+    "Máquina de los G-code que no traen printer_model (archivos viejos)"
+    soloLectura: bool = False
+    "Leer el proyecto sin escribir nada (CLI, CapaTaz, carpetas de solo lectura como el NAS)"
+    enInterfaz: bool = False
+    "Hay interfaz gráfica: los avisos van también a ui.notify"
     "Folder del proyecto"
 
     mostrarCostos: bool = False
@@ -197,6 +226,10 @@ class printtool:
     "Tabla de archivos a imprimir, para pestaña Fabricación"
 
     tablaDataGcode = None
+    filasGcode: list[dict] = []
+    "Filas de todos los G-code del último cálculo; la tabla muestra las de la versión elegida"
+    selectorVersion = None
+    "Desplegable para ver una versión (subcarpeta) en la tabla de G-code"
     "Tabla de datos de los archivos G-code (material, tiempo, tipo, color), para pestaña Modelo"
 
     tabInfo: ui.tab = None
@@ -241,12 +274,28 @@ class printtool:
         return nuevo or legacy
 
     @staticmethod
+    def buscarGcode(folder: str) -> list[str]:
+        """G-code del proyecto, relativos a folder: los de la carpeta y los de sus subcarpetas que no son otro proyecto."""
+        encontrados = []
+        for carpeta, subcarpetas, archivos in os.walk(folder):
+            if carpeta != folder and printtool.esProyecto(carpeta):
+                subcarpetas[:] = []
+                continue
+            # ordenado para que versiones salga igual en info.md cada vez
+            subcarpetas[:] = sorted(d for d in subcarpetas if not d.startswith((".", "@", "#")))
+            encontrados += [
+                os.path.relpath(os.path.join(carpeta, a), folder) for a in sorted(archivos) if a.endswith((".gcode", ".bgcode"))
+            ]
+        return encontrados
+
+    @staticmethod
     def buscarProyectos(ruta: str) -> list[str]:
         """Busca proyectos (carpetas con .printtool/info.md) en la ruta y subcarpetas."""
 
         proyectos: list[str] = []
         for carpeta, subcarpetas, _archivos in os.walk(ruta):
-            subcarpetas[:] = [d for d in subcarpetas if not d.startswith(".")]
+            # ocultas, y en un NAS Synology @eaDir, #recycle y #snapshot
+            subcarpetas[:] = [d for d in subcarpetas if not d.startswith((".", "@", "#"))]
             if printtool.esProyecto(carpeta):
                 proyectos.append(carpeta)
         return proyectos
@@ -262,7 +311,7 @@ class printtool:
 
         logger.debug(f"Buscando en: {self.archivoInfo}")
 
-        if not os.path.exists(self.archivoExtras):
+        if not os.path.exists(self.archivoExtras) and not self.soloLectura:
             data = dict()
             SalvarArchivo(self.archivoExtras, data)
             logger.info(f"Creando data base de {self.archivoExtras}")
@@ -271,7 +320,7 @@ class printtool:
         if self.infoBase is None:
             logger.error("Error falta información para calculo de costos")
             self.infoBase = dict()
-        self.infoCostos = ObtenerArchivo(self.archivoInfo, False)
+        self.infoCostos = ObtenerArchivo(self.archivoInfo, False) or dict()
         self.infoExtras = ObtenerArchivo(self.archivoExtras, False)
 
         self.cargarConfig()
@@ -293,6 +342,16 @@ class printtool:
             self.folderProyecto = Path.cwd()
 
         folderData = os.path.join(self.folderProyecto, ".printtool")
+
+        if self.soloLectura:
+            # sin crear la carpeta, migrar ni completar info.md: el proyecto se lee tal cual
+            legacy = not os.path.exists(os.path.join(folderData, "info.md")) and os.path.exists(
+                os.path.join(self.folderProyecto, "info.md")
+            )
+            self.archivoInfo = os.path.join(self.folderProyecto if legacy else folderData, "info.md")
+            self.archivoExtras = os.path.join(self.folderProyecto if legacy else folderData, "extras.md")
+            return
+
         os.makedirs(folderData, exist_ok=True)
 
         archivoInfoLegacy = os.path.join(self.folderProyecto, "info.md")
@@ -341,21 +400,26 @@ class printtool:
 
         self.nombreModelo = self.infoCostos.get("nombre")
         self.linkModelo = self.infoCostos.get("link")
-        self.inventario = int(self.infoCostos.get("inventario", 0))
+        self.inventario = int(self.infoCostos.get("inventario") or 0)
         self.precioVentaFinal = self.infoCostos.get("precio_venta")
         self.skuModelo = self.infoCostos.get("sku", "")
         self.propiedadModelo = self.infoCostos.get("propiedad", "")
         self.descripciónModelo = self.infoCostos.get("descripción", "")
         self.tipoModelo = self.infoCostos.get("tipo", "desconocido")
-        self.tiempoEnsamblado = float(self.infoCostos.get("tiempo_ensamblaje", 0))
-        self.idProductoDolibarr = float(self.infoCostos.get("id_producto_dolibarr", 0))
+        self.tiempoEnsamblado = float(self.infoCostos.get("tiempo_ensamblaje") or 0)
+        # algunos proyectos viejos usan idProductoDolibarr; un valor vacío (null) cuenta como 0
+        self.idProductoDolibarr = float(
+            self.infoCostos.get("id_producto_dolibarr") or self.infoCostos.get("idProductoDolibarr") or 0
+        )
 
         if self.tipoModelo not in self.tipoProductos:
             self.tipoModelo = "desconocido"
 
-        self.totalGramos = float(self.infoCostos.get("total_gramos", 0))
-        self.totalHoras = float(self.infoCostos.get("total_horas", 0))
+        self.totalGramos = float(self.infoCostos.get("total_gramos") or 0)
+        self.totalHoras = float(self.infoCostos.get("total_horas") or 0)
         self.coloresTotales: dict[str, float] = self.infoCostos.get("colores") or {}
+        self.versiones: dict[str, dict] = self.infoCostos.get("versiones") or {}
+        self.versionCosto: str = self.infoCostos.get("version_costo") or ""
 
         self.costoFilamento = float(self.infoCostos.get("precio_filamento", 0))
 
@@ -563,6 +627,18 @@ class printtool:
                     },
                     # {'name': 'archivo', 'label': 'Archivo', 'field': 'archivo'},
                     {
+                        "name": "version",
+                        "label": "Versión",
+                        "field": "version",
+                        "align": "left",
+                    },
+                    {
+                        "name": "maquina",
+                        "label": "Máquina",
+                        "field": "maquina",
+                        "align": "left",
+                    },
+                    {
                         "name": "cantidad",
                         "label": "Piezas",
                         "field": "cantidad",
@@ -589,6 +665,10 @@ class printtool:
                         "align": "left",
                     },
                 ]
+
+                # solo se ve con varias versiones (subcarpetas); elegir una filtra la tabla, no cambia el costo
+                self.selectorVersion = ui.select({"": "Todas las versiones"}, value="", label="Versión", on_change=self.mostrarVersion)
+                self.selectorVersion.classes("w-full max-w-xl").set_visibility(False)
 
                 # nombres de archivo largos: QTable hace scroll horizontal dentro de sí misma, no la página
                 self.tablaDataGcode = ui.table(
@@ -842,6 +922,9 @@ class printtool:
         self.totalHoras = 0
         self.coloresTotales = {}
         self.archivosGcode = []
+        # una versión por carpeta (la del proyecto y cada subcarpeta): son alternativas, nunca se suman entre sí
+        self.versiones: dict[str, dict] = {}
+        self.versionCosto = ""
 
         dataArchivo: list[dict] = []
 
@@ -849,64 +932,104 @@ class printtool:
         sufijoArchivo = (".bgcode", ".gcode")
         costoHoraImpresion = self.calculoHoraImpresion()
         self.cargarCostoPorGramo()
-        for archivo in os.listdir(self.folderProyecto):
-            if archivo.endswith(sufijoArchivo):
-                logger.info(f"Archivo encontrado: {archivo}")
-                for subfijo in sufijoArchivo:
-                    if subfijo in archivo:
-                        tipoArchivo = subfijo
-                        nombreArchivo = archivo.removesuffix(subfijo)
-                rutaCompleta = os.path.join(self.folderProyecto, archivo)
-                infoGcode = self.cargarDataGcode(nombreArchivo, rutaCompleta, tipoArchivo)
+        for relativo in self.buscarGcode(str(self.folderProyecto)):
+            archivo = os.path.basename(relativo)
+            # cada carpeta es una versión: lo de la misma carpeta se suma, sea de la máquina que sea
+            grupo = os.path.dirname(relativo) or self.VERSION_PRINCIPAL
+            logger.info(f"Archivo encontrado: {archivo}")
+            for subfijo in sufijoArchivo:
+                if subfijo in archivo:
+                    tipoArchivo = subfijo
+                    nombreArchivo = archivo.removesuffix(subfijo)
+            rutaCompleta = os.path.join(self.folderProyecto, relativo)
+            infoGcode = self.cargarDataGcode(nombreArchivo, rutaCompleta, tipoArchivo)
 
-                if infoGcode.material is None or infoGcode.tiempo is None:
-                    logger.warning(f"No se pudo obtener información de {archivo}, saltando...")
-                    ui.notify(f"No se pudo leer {archivo}; se omite del cálculo.", type="warning")
-                    continue
+            if infoGcode.material is None or infoGcode.tiempo is None:
+                logger.warning(f"No se pudo obtener información de {archivo}, saltando...")
+                self.avisar(f"No se pudo leer {archivo}; se omite del cálculo.")
+                continue
 
-                self.archivosGcode.append(infoGcode)
-                tiempoPorUnidad = infoGcode.tiempo
-                materialPorUnidad = infoGcode.material
+            infoGcode.version = grupo
+            self.archivosGcode.append(infoGcode)
+            tiempoPorUnidad = infoGcode.tiempo
+            materialPorUnidad = infoGcode.material
 
-                if infoGcode.cantidad > 1:
-                    logger.info(f"Archivo {archivo} tiene {infoGcode.cantidad} piezas.")
-                    tiempoPorUnidad = tiempoPorUnidad / infoGcode.cantidad
-                    materialPorUnidad = materialPorUnidad / infoGcode.cantidad
-                    logger.info(f"Por pieza: {tiempoPorUnidad:.2f} horas, {materialPorUnidad:.2f} gramos.")
+            if infoGcode.cantidad > 1:
+                logger.info(f"Archivo {archivo} tiene {infoGcode.cantidad} piezas.")
+                tiempoPorUnidad = tiempoPorUnidad / infoGcode.cantidad
+                materialPorUnidad = materialPorUnidad / infoGcode.cantidad
+                logger.info(f"Por pieza: {tiempoPorUnidad:.2f} horas, {materialPorUnidad:.2f} gramos.")
 
-                infoGcode.costo = (materialPorUnidad * self.costoGramo + tiempoPorUnidad * costoHoraImpresion) * (
-                    1 + float(self.errorFabricacion) / 100
-                )
-                dataArchivo.append(
-                    {
-                        "copias": infoGcode.copias,
-                        "nombre": nombreLegible(nombreArchivo),
-                        "archivo": archivo,
-                        "material": formatearGramos(materialPorUnidad),
-                        "tiempo": formatearHoras(tiempoPorUnidad),
-                        "cantidad": infoGcode.cantidad,
-                        "costo": f"{self.símboloMoneda} {infoGcode.costo:.2f}",
-                        "colores": [
-                            {"color": c, "gramos": formatearGramos(g / infoGcode.cantidad)}
-                            for c, g in infoGcode.colores
-                        ],
-                    }
-                )
-                self.totalGramos += materialPorUnidad * infoGcode.copias
-                self.totalHoras += tiempoPorUnidad * infoGcode.copias
-                for color, gramos in infoGcode.colores:
-                    gramosUnidad = gramos / infoGcode.cantidad * infoGcode.copias
-                    self.coloresTotales[color] = round(self.coloresTotales.get(color, 0) + gramosUnidad, 2)
+            # misma fórmula que calcularCostos: el error de fabricación solo encarece el filamento
+            infoGcode.costo = (
+                materialPorUnidad * self.costoGramo * (1 + float(self.errorFabricacion) / 100)
+                + tiempoPorUnidad * costoHoraImpresion
+            )
+            dataArchivo.append(
+                {
+                    "version": grupo,
+                    "maquina": infoGcode.modelo or self.SIN_MODELO,
+                    "copias": infoGcode.copias,
+                    "nombre": nombreLegible(nombreArchivo),
+                    "archivo": relativo,
+                    "material": formatearGramos(materialPorUnidad),
+                    "tiempo": formatearHoras(tiempoPorUnidad),
+                    "cantidad": infoGcode.cantidad,
+                    "costo": f"{self.símboloMoneda} {infoGcode.costo:.2f}",
+                    "colores": [
+                        {"color": c, "gramos": formatearGramos(g / infoGcode.cantidad)}
+                        for c, g in infoGcode.colores
+                    ],
+                }
+            )
+            version = self.versiones.setdefault(
+                grupo, {"archivos": 0, "maquinas": [], "gramos": 0.0, "horas": 0.0, "costo": 0.0, "colores": {}}
+            )
+            version["archivos"] += 1
+            if infoGcode.modelo and infoGcode.modelo not in version["maquinas"]:
+                version["maquinas"].append(infoGcode.modelo)
+            version["gramos"] += materialPorUnidad * infoGcode.copias
+            version["horas"] += tiempoPorUnidad * infoGcode.copias
+            version["costo"] += infoGcode.costo * infoGcode.copias
+            for color, gramos in infoGcode.colores:
+                gramosUnidad = gramos / infoGcode.cantidad * infoGcode.copias
+                version["colores"][color] = round(version["colores"].get(color, 0) + gramosUnidad, 2)
+
+        # El producto cuesta lo de su versión más cara (por costo, luego horas y gramos): ir a lo seguro
+        if self.versiones:
+            self.versionCosto = max(
+                self.versiones, key=lambda m: (self.versiones[m]["costo"], self.versiones[m]["horas"], self.versiones[m]["gramos"])
+            )
+            elegida = self.versiones[self.versionCosto]
+            self.totalGramos = elegida["gramos"]
+            self.totalHoras = elegida["horas"]
+            self.coloresTotales = dict(elegida["colores"])
+            for datos in self.versiones.values():
+                for clave in ("gramos", "horas", "costo"):
+                    datos[clave] = round(datos[clave], 3 if clave == "horas" else 2)
+            if len(self.versiones) > 1:
+                logger.info(f"Versiones: {', '.join(self.versiones)}; el costo usa la más cara: {self.versionCosto}")
 
         if dataArchivo == []:
             logger.warning("No se encontraron archivos G-code en la carpeta del proyecto.")
             return dataArchivo
 
+        if self.soloLectura:
+            return dataArchivo
+
         SalvarValor(self.archivoInfo, "total_gramos", self.totalGramos, local=False)
         SalvarValor(self.archivoInfo, "total_horas", self.totalHoras, local=False)
         SalvarValor(self.archivoInfo, "colores", self.coloresTotales, local=False)
+        SalvarValor(self.archivoInfo, "versiones", self.versiones, local=False)
+        SalvarValor(self.archivoInfo, "version_costo", self.versionCosto, local=False)
 
         return dataArchivo
+
+    def avisar(self, mensaje: str) -> None:
+        """Aviso al usuario: en el log siempre y en la interfaz cuando la hay."""
+        logger.warning(mensaje)
+        if self.enInterfaz:
+            ui.notify(mensaje, type="warning")
 
     def cargarDataArchivos(self):
         """Cargar datos de los archivos G-code en la carpeta del proyecto (interfaz)."""
@@ -922,19 +1045,26 @@ class printtool:
             )
             return
 
-        dataArchivo.append(
-            {
-                "nombre": "Total por unidad",
-                "archivo": "",
-                "material": formatearGramos(self.totalGramos),
-                "tiempo": formatearHoras(self.totalHoras),
-            }
-        )
-
-        self.tablaDataGcode.rows = dataArchivo
-        self.tablaDataGcode.update()
+        self.filasGcode = dataArchivo
+        opciones = {"": "Todas las versiones"}
+        for nombre, v in self.versiones.items():
+            opciones[nombre] = (
+                f"{nombre} · {', '.join(v['maquinas']) or self.SIN_MODELO} · {formatearGramos(v['gramos'])} · "
+                f"{formatearHoras(v['horas'])} · {self.símboloMoneda} {v['costo']:.2f}"
+                + (" (costo)" if nombre == self.versionCosto else "")
+            )
+        self.selectorVersion.set_options(opciones, value=self.selectorVersion.value if self.selectorVersion.value in opciones else "")
+        self.selectorVersion.set_visibility(len(self.versiones) > 1)
+        self.mostrarVersion()
         self.tablaFabricacion.rows = filasFabricacion(self.archivosGcode)
         self.mostrarColores.refresh()
+
+    def mostrarVersion(self, _=None) -> None:
+        """Mostrar en la tabla los G-code de la versión elegida en el desplegable y su total."""
+        self.tablaDataGcode.rows = filasVersion(
+            self.filasGcode, self.versiones, self.versionCosto, self.selectorVersion.value or "", self.símboloMoneda
+        )
+        self.tablaDataGcode.update()
 
     def cargarDataGcode(self, nombre: str, archivo: str, tipoArchivo: str) -> dataGcode:
         """Cargar datos de un archivo G-code.
@@ -960,6 +1090,14 @@ class printtool:
                 lineasDocumento = "\n".join(lineas[:30])
             else:
                 lineasDocumento = data
+
+            # en .bgcode la línea empieza con bytes del bloque binario: no se exige el inicio de línea
+            # y se ignoran las condiciones de compatibilidad ("printer_model=~/(MK4S|...)/", "printer_model==...")
+            buscarModelo = re.search(
+                r"(?<![\w])printer_model\s*=\s*(?![~=])([^\r\n;\"]+?)\s*$", lineasDocumento, re.M
+            )
+            if buscarModelo:
+                infoGcode.modelo = buscarModelo.group(1).strip()
 
             buscarImpresoraMultiMaterial = re.search(r";\s*printer_model\s*=\s*.*?(MMU\d+)", lineasDocumento)
 
@@ -1159,6 +1297,7 @@ class printtool:
         # los widgets se recrean al recargar la página.
         vars(self).clear()
         self.__init__()
+        self.enInterfaz = True
         self.folderProyecto = folder
         self.iniciarSistema()
         ui.navigate.reload()
@@ -1169,6 +1308,8 @@ class printtool:
         Args:
             interface (bool): Indica si se debe mostrar la interfaz completa con cabecera y pie de página.
         """
+
+        self.enInterfaz = True
 
         @ui.page("/")
         def paginaInicio():

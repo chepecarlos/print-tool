@@ -32,6 +32,44 @@ Herramientas para ayudar con emprendimiento impresión 3d
 
 https://pywebview.flowrl.com/guide/installation.html
 
+## Versiones por carpeta
+
+Los G-code de **una misma carpeta se suman** (son las partes de una unidad), aunque se laminen para máquinas
+distintas: ej. la cabeza en la Snapmaker U1 y la base en la COREONE. Cada **subcarpeta** (que no sea otro proyecto)
+es otra **versión** del producto, ej. `u1/` con todo laminado para la U1. Las versiones son alternativas: **nunca se
+suman entre sí**. El total y el costo del producto son los de la **versión más cara** (`version_costo`), e `info.md`
+guarda los datos de cada una en `versiones`, con sus máquinas (`printer_model` del G-code). Los G-code de la carpeta
+del proyecto forman la versión "carpeta principal".
+
+## Uso sin interfaz (CLI)
+
+Todo lo que calcula la app también se puede pedir desde la terminal, en JSON (sirve para scripts y para
+otras herramientas como [CapaTaz 3D](https://github.com/chepecarlos/capataz-3d)):
+
+```bash
+printtool proyecto info [CARPETA] [-r]       # información y costo; -r relee los G-code. Nunca escribe
+printtool proyecto actualizar [CARPETA] [-s] # relee los G-code y guarda totales en info.md; -s solo simula
+printtool productos listar [CARPETA]         # todos los proyectos con id de Dolibarr (solo lectura)
+```
+
+### API para otras herramientas
+
+```bash
+printtool servidor [CATALOGO] [--host 127.0.0.1] [--puerto 8790]
+```
+
+API JSON de **solo lectura** (no escribe nunca en los proyectos), sin autenticación: publicarla solo en
+localhost o en una red interna de Docker.
+
+| Ruta | |
+|---|---|
+| `GET /api/salud` | Catálogo legible y si hay configuración de costos |
+| `GET /api/proyectos?texto=&con_dolibarr=` | Todos los proyectos con sus totales guardados y su costo |
+| `GET /api/proyecto?ruta=<relativa>&recalcular=` | Un proyecto; con `recalcular` (por defecto) los datos de cada G-code |
+
+`info` y `listar` funcionan sobre carpetas de solo lectura (ej. el NAS montado así). Los costos usan la
+configuración de `~/.config/printtool/costos.md`; sin ella salen en 0.
+
 ## Lectura de información en titulo del archivo
 
 - Piezas: {n}pc     Cuantas piezas o repeticiones hay dentro del modelo

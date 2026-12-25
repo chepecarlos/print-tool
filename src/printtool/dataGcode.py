@@ -11,6 +11,10 @@ class dataGcode:
     "Cantidad de material en gramos"
     tiempo: float = 0
     "Tiempo de impresión en horas"
+    modelo: str = ""
+    "Modelo de impresora para el que se laminó (printer_model del G-code); vacío si no lo trae"
+    version: str = ""
+    "Carpeta del G-code dentro del proyecto: cada carpeta es una versión"
     tipo: str = "pla"
     "Tipo de material"
     colores: list[tuple[str, float]] = field(default_factory=list)
